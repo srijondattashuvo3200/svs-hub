@@ -4,12 +4,79 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SVS Hub</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f1115;
+      color: #f3f4f6;
+      margin: 0;
+      padding: 24px;
+    }
+    .card {
+      max-width: 520px;
+      margin: 0 auto;
+      background: #181b22;
+      border: 1px solid #2a2f3a;
+      border-radius: 12px;
+      padding: 20px;
+    }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #374151;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-top: 8px;
+    }
+    .admin { background: #14532d; color: #86efac; }
+    .approved { background: #1e3a8a; color: #93c5fd; }
+    .pending { background: #78350f; color: #fde68a; }
+    .box {
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 8px;
+      background: #111318;
+      border: 1px solid #262b36;
+      line-height: 1.6;
+      font-size: 14px;
+    }
+    .panel {
+      margin-top: 16px;
+      padding: 14px;
+      border-radius: 10px;
+      background: #13221a;
+      border: 1px solid #234733;
+      display: none;
+    }
+  </style>
 </head>
-<body style="font-family: sans-serif; padding: 20px;">
-  <h1>SVS Hub</h1>
-  <button id="loginBtn" style="padding: 10px 16px; font-size: 16px;">Google দিয়ে লগইন করুন</button>
-  <button id="logoutBtn" style="padding: 10px 16px; font-size: 16px; display: none;">লগআউট</button>
-  <pre id="status" style="margin-top: 16px; background: #f3f4f6; padding: 12px;"></pre>
+<body>
+  <div class="card">
+    <h1>SVS Hub</h1>
+    <div id="authActions">
+      <button id="loginBtn" type="button">Google দিয়ে লগইন করুন</button>
+      <button id="logoutBtn" class="secondary" type="button" style="display:none;">লগআউট</button>
+    </div>
+
+    <div id="statusBox" class="box">লগইন করার অপেক্ষায়...</div>
+
+    <div id="adminPanel" class="panel">
+      <strong>অ্যাডমিন প্যানেল সক্রিয়</strong>
+      <p style="margin:8px 0 0;">আপনার Role-check ও Firestore Rules যাচাই সফল। পরের ধাপে মিডিয়া পোস্ট ও অনুমোদন যুক্ত করা যাবে।</p>
+    </div>
+  </div>
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
@@ -20,6 +87,13 @@
       signOut,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyAOEWs9kBt4aa8txYYhZZlVWoS1wExujrk",
@@ -33,34 +107,91 @@
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
+    const db = getFirestore(app);
     const provider = new GoogleAuthProvider();
 
     const loginBtn = document.getElementById("loginBtn");
     const logoutBtn = document.getElementById("logoutBtn");
-    const statusEl = document.getElementById("status");
+    const statusBox = document.getElementById("statusBox");
+    const adminPanel = document.getElementById("adminPanel");
 
     loginBtn.addEventListener("click", async () => {
       try {
         await signInWithPopup(auth, provider);
       } catch (err) {
-        statusEl.textContent = "লগইন সমস্যা: " + err.message;
+        statusBox.innerHTML = `লগইন ত্রুটি: ${err.message}`;
       }
     });
 
-    logoutBtn.addEventListener("click", () => signOut(auth));
+    logoutBtn.addEventListener("click", async () => {
+      await signOut(auth);
+    });
 
-    onAuthStateChanged(auth, (user) => {
-      if (user) {
-        loginBtn.style.display = "none";
-        logoutBtn.style.display = "inline-block";
-        statusEl.textContent =
-          "লগইন সফল!\nName: " + (user.displayName || "-") +
-          "\nEmail: " + (user.email || "-") +
-          "\nUID: " + user.uid;
-      } else {
+    onAuthStateChanged(auth, async (user) => {
+      adminPanel.style.display = "none";
+
+      if (!user) {
         loginBtn.style.display = "inline-block";
         logoutBtn.style.display = "none";
-        statusEl.textContent = "এখনো লগইন করা হয়নি।";
+        statusBox.innerHTML = "লগইন করার অপেক্ষায়...";
+        return;
+      }
+
+      loginBtn.style.display = "none";
+      logoutBtn.style.display = "inline-block";
+      statusBox.innerHTML = `
+        লগইন সফল!<br>
+        Name: ${user.displayName || "N/A"}<br>
+        Email: ${user.email || "N/A"}<br>
+        UID: ${user.uid}<br>
+        রোল যাচাই হচ্ছে...
+      `;
+
+      const userRef = doc(db, "users", user.uid);
+
+      try {
+        let snap = await getDoc(userRef);
+
+        if (!snap.exists()) {
+          await setDoc(userRef, {
+            name: user.displayName || "",
+            email: user.email || "",
+            role: "user",
+            status: "pending",
+            createdAt: serverTimestamp()
+          });
+          snap = await getDoc(userRef);
+        }
+
+        const data = snap.data() || {};
+        const role = data.role || "user";
+        const status = data.status || "pending";
+
+        let badgeClass = "pending";
+        let badgeText = `Pending (${role})`;
+
+        if (role === "admin" && status === "approved") {
+          badgeClass = "admin";
+          badgeText = "Admin • Approved";
+          adminPanel.style.display = "block";
+        } else if (status === "approved") {
+          badgeClass = "approved";
+          badgeText = `Approved • ${role}`;
+        }
+
+        statusBox.innerHTML = `
+          লগইন সফল!<br>
+          Name: ${user.displayName || "N/A"}<br>
+          Email: ${user.email || "N/A"}<br>
+          UID: ${user.uid}<br>
+          <span class="badge ${badgeClass}">${badgeText}</span>
+        `;
+      } catch (err) {
+        statusBox.innerHTML = `
+          লগইন সফল, কিন্তু Firestore রোল পড়া যায়নি।<br>
+          কারণ: ${err.message}<br>
+          (Rules পাবলিশ হয়েছে কি না বা users/${user.uid} আছে কি না চেক করুন)
+        `;
       }
     });
   </script>
